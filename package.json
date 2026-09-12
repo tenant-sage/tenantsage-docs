@@ -12,6 +12,7 @@
     "postbuild": "npm run build:search"
   },
   "dependencies": {
+    "@mdx-js/react": "^2.3.0",
     "@notionhq/client": "^2.2.15",
     "@tailwindcss/typography": "^0.5.15",
     "clsx": "^2.1.1",
