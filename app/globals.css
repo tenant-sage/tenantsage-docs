@@ -192,6 +192,19 @@ a, button, [role="button"] {
 
 button { cursor: pointer; background: none; border: none; }
 
+/* Home page section cards. Hover is pure CSS so app/page.tsx stays a Server
+   Component (event handlers can't be passed from server components). Border
+   and transition live here, not inline, so :hover can override them. */
+.section-card {
+  border: 1px solid var(--ts-border);
+  transition: box-shadow var(--transition), border-color var(--transition);
+}
+.section-card:hover,
+a:focus-visible > .section-card {
+  box-shadow: var(--shadow-md);
+  border-color: var(--ts-accent);
+}
+
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border-width: 0;
