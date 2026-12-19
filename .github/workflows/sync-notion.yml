@@ -18,9 +18,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
-
-      - run: npm ci
+          cache: 'yarn'
+          
+      - run: yarn install --frozen-lockfile
 
       - name: Sync Notion content
         env:
@@ -31,7 +31,7 @@ jobs:
           NOTION_DB_TECHNOLOGY: ${{ vars.NOTION_DB_TECHNOLOGY }}
           NOTION_DB_DEVELOPERS: ${{ vars.NOTION_DB_DEVELOPERS }}
           NOTION_DB_RESOURCES:  ${{ vars.NOTION_DB_RESOURCES }}
-        run: npm run sync-notion
+        run: yarn run sync-notion
 
       - name: Commit updated content
         run: |
