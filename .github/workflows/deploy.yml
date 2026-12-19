@@ -137,15 +137,13 @@ jobs:
           name: notion-content-${{ github.run_id }}
           path: content/
 
-      - name: Build Next.js static export
+      # `yarn build` also builds the Pagefind search index (package.json postbuild).
+      - name: Build Next.js static export + search index
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_WORKSPACE_ID: ${{ secrets.NOTION_WORKSPACE_ID }}
           NODE_ENV: production
         run: yarn build
-
-      - name: Build Pagefind search index
-        run: npx pagefind --site out
 
       - name: Check build output
         run: |

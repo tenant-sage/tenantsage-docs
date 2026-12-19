@@ -98,22 +98,14 @@ export default function Home() {
       }}>
         {sections.map((s) => (
           <Link key={s.href} href={s.href} style={{ textDecoration: 'none' }}>
-            <div style={{
-              background: 'var(--ts-surface)',
-              border: '1px solid var(--ts-border)',
-              borderRadius: 'var(--radius-xl)',
-              padding: 'var(--space-6)',
-              transition: 'box-shadow var(--transition), border-color var(--transition)',
-              cursor: 'pointer',
-              height: '100%',
-            }}
-              onMouseEnter={e => {
-                (e.currentTarget as HTMLDivElement).style.boxShadow = 'var(--shadow-md)';
-                (e.currentTarget as HTMLDivElement).style.borderColor = 'var(--ts-accent)';
-              }}
-              onMouseLeave={e => {
-                (e.currentTarget as HTMLDivElement).style.boxShadow = 'none';
-                (e.currentTarget as HTMLDivElement).style.borderColor = 'var(--ts-border)';
+            <div
+              className="section-card"
+              style={{
+                background: 'var(--ts-surface)',
+                borderRadius: 'var(--radius-xl)',
+                padding: 'var(--space-6)',
+                cursor: 'pointer',
+                height: '100%',
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--space-3)' }}>
