@@ -1,42 +1,51 @@
-name: Scheduled Notion Sync
+name: Notion Content Backup
 
 on:
   schedule:
-    # Run every day at 02:00 UTC (12:00 AEST)
-    - cron: '0 2 * * *'
+    - cron: '30 2 * * *'   # 02:30 UTC, after the deploy workflow's sync
   workflow_dispatch:
 
+permissions:
+  contents: write
+
+concurrency:
+  group: notion-content-backup
+  cancel-in-progress: false
+
 jobs:
-  sync-and-rebuild:
-    name: Sync Notion → Rebuild → Deploy
+  sync-and-commit:
+    name: Sync Notion → Commit content
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'yarn'
-          
+
       - run: yarn install --frozen-lockfile
 
       - name: Sync Notion content
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_WORKSPACE_ID: ${{ secrets.NOTION_WORKSPACE_ID }}
-          NOTION_DB_PLATFORM:   ${{ vars.NOTION_DB_PLATFORM }}
+          NOTION_DB_PLATFORM: ${{ vars.NOTION_DB_PLATFORM }}
           NOTION_DB_GOVERNANCE: ${{ vars.NOTION_DB_GOVERNANCE }}
           NOTION_DB_TECHNOLOGY: ${{ vars.NOTION_DB_TECHNOLOGY }}
           NOTION_DB_DEVELOPERS: ${{ vars.NOTION_DB_DEVELOPERS }}
-          NOTION_DB_RESOURCES:  ${{ vars.NOTION_DB_RESOURCES }}
-        run: yarn run sync-notion
+          NOTION_DB_RESOURCES: ${{ vars.NOTION_DB_RESOURCES }}
+        run: yarn sync-notion
 
       - name: Commit updated content
         run: |
           git config user.name  "TenantSage Docs Bot"
           git config user.email "docs-bot@tenantsage.ai"
           git add content/
-          git diff --staged --quiet || git commit -m "chore: sync Notion content [skip ci]"
+          if git diff --staged --quiet; then
+            echo "No content changes."
+            exit 0
+          fi
+          git commit -m "chore: sync Notion content [skip ci]"
+          git pull --rebase origin "${{ github.ref_name }}"
           git push
