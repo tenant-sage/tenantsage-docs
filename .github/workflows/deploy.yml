@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    # 02:00 UTC daily = 13:00 AEDT (summer) / 12:00 AEST (winter)
+    - cron: '0 2 * * *'
   workflow_dispatch:
     inputs:
       sync_notion:
@@ -14,9 +17,13 @@ on:
         type: choice
         options: ['true', 'false']
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Only cancel superseded PR runs; never cancel a production deploy mid-flight.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # ──────────────────────────────────────────
@@ -25,45 +32,57 @@ jobs:
   sync-notion:
     name: Sync Notion Content
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.sync_notion == 'true' || github.event_name == 'push'
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.sync_notion == 'true')
     outputs:
-      cache-key: ${{ steps.cache-key.outputs.key }}
+      synced: ${{ steps.check.outputs.configured }}
+    env:
+      NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+      NOTION_WORKSPACE_ID: ${{ secrets.NOTION_WORKSPACE_ID }}
+      NOTION_DB_PLATFORM: ${{ vars.NOTION_DB_PLATFORM }}
+      NOTION_DB_GOVERNANCE: ${{ vars.NOTION_DB_GOVERNANCE }}
+      NOTION_DB_TECHNOLOGY: ${{ vars.NOTION_DB_TECHNOLOGY }}
+      NOTION_DB_DEVELOPERS: ${{ vars.NOTION_DB_DEVELOPERS }}
+      NOTION_DB_RESOURCES: ${{ vars.NOTION_DB_RESOURCES }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Check Notion configuration
+        id: check
+        run: |
+          if [ -z "$NOTION_TOKEN" ] || [ -z "${NOTION_DB_PLATFORM}${NOTION_DB_GOVERNANCE}${NOTION_DB_TECHNOLOGY}${NOTION_DB_DEVELOPERS}${NOTION_DB_RESOURCES}" ]; then
+            echo "::notice::Notion sync skipped: NOTION_TOKEN or the NOTION_DB_* variables are not configured."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup Node.js
+        if: steps.check.outputs.configured == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'yarn'
 
       - name: Install dependencies
+        if: steps.check.outputs.configured == 'true'
         run: yarn install --frozen-lockfile
 
-      - name: Generate cache key
-        id: cache-key
-        run: echo "key=notion-content-${{ github.run_id }}" >> $GITHUB_OUTPUT
-
       - name: Sync Notion → MDX content
-        env:
-          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
-          NOTION_WORKSPACE_ID: ${{ secrets.NOTION_WORKSPACE_ID }}
-          NOTION_DB_PLATFORM:   ${{ vars.NOTION_DB_PLATFORM }}
-          NOTION_DB_GOVERNANCE: ${{ vars.NOTION_DB_GOVERNANCE }}
-          NOTION_DB_TECHNOLOGY: ${{ vars.NOTION_DB_TECHNOLOGY }}
-          NOTION_DB_DEVELOPERS: ${{ vars.NOTION_DB_DEVELOPERS }}
-          NOTION_DB_RESOURCES:  ${{ vars.NOTION_DB_RESOURCES }}
-        run: |
-          echo "Syncing documentation from Notion workspace..."
-          npm run sync-notion || echo "Notion sync skipped (databases not yet configured)"
+        if: steps.check.outputs.configured == 'true'
+        run: yarn sync-notion # a real failure here fails the job
 
       - name: Upload synced content
+        if: steps.check.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: notion-content-${{ github.run_id }}
           path: content/
           retention-days: 1
+          overwrite: true
 
   # ──────────────────────────────────────────
   # JOB 2: Lint & Validate
@@ -73,15 +92,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'yarn'
+
       - run: yarn install --frozen-lockfile
+
       - name: TypeScript type check
         run: npx tsc --noEmit
-      - name: ESLint
-        run: npx next lint || true
+
+      - name: ESLint (non-blocking)
+        run: npx next lint
+        continue-on-error: true
 
   # ──────────────────────────────────────────
   # JOB 3: Build
@@ -89,30 +113,36 @@ jobs:
   build:
     name: Build Static Site
     runs-on: ubuntu-latest
-    needs: [validate]
+    needs: [validate, sync-notion]
+    # Run even when sync-notion was skipped (PRs, dispatch with sync=false),
+    # but not if it failed or the workflow was cancelled.
+    if: >-
+      ${{ !cancelled() &&
+          needs.validate.result == 'success' &&
+          (needs.sync-notion.result == 'success' || needs.sync-notion.result == 'skipped') }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
+          cache: 'yarn'
 
-      - run: npm ci
+      - run: yarn install --frozen-lockfile
 
-      - name: Download Notion content (if available)
+      - name: Download synced Notion content
+        if: needs.sync-notion.outputs.synced == 'true'
         uses: actions/download-artifact@v4
         with:
           name: notion-content-${{ github.run_id }}
           path: content/
-        continue-on-error: true
 
       - name: Build Next.js static export
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_WORKSPACE_ID: ${{ secrets.NOTION_WORKSPACE_ID }}
           NODE_ENV: production
-        run: npm run build
+        run: yarn build
 
       - name: Build Pagefind search index
         run: npx pagefind --site out
@@ -124,10 +154,8 @@ jobs:
           echo "Total size:"
           du -sh out/
 
-      - name: Link check (non-blocking)
-        run: |
-          npx lhci autorun --collect.staticDistDir=out 2>/dev/null || \
-          echo "Link check skipped"
+      - name: Lighthouse CI (non-blocking)
+        run: npx lhci autorun --collect.staticDistDir=out
         continue-on-error: true
 
       - name: Upload build artifact
@@ -136,6 +164,7 @@ jobs:
           name: docs-build-${{ github.run_id }}
           path: out/
           retention-days: 7
+          overwrite: true
 
   # ──────────────────────────────────────────
   # JOB 4: Deploy to Cloudflare Pages
@@ -169,5 +198,6 @@ jobs:
           echo "### Deployment Complete" >> $GITHUB_STEP_SUMMARY
           echo "- **Environment:** Production" >> $GITHUB_STEP_SUMMARY
           echo "- **URL:** https://docs.tenantsage.ai" >> $GITHUB_STEP_SUMMARY
+          echo "- **Trigger:** ${{ github.event_name }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Branch:** ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
